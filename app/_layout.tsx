@@ -20,7 +20,7 @@ function RootLayoutNav() {
     const inTabsGroup = segments[0] === '(tabs)';
 
     // Allow navigation to specific screens like recipe-detail, barcode-scanner, etc.
-    const allowedScreens = ['recipe-detail', 'barcode-scanner', 'edit-profile', 'details', 'recipe', 'user-profile'];
+    const allowedScreens = ['recipe-detail', 'barcode-scanner', 'edit-profile', 'details', 'recipe', 'user-profile', 'post-detail'];
     const currentScreen = segments[0];
     const isAllowedScreen = allowedScreens.includes(currentScreen);
 
@@ -55,6 +55,7 @@ function RootLayoutNav() {
       <Stack.Screen name="edit-profile" />
       <Stack.Screen name="details" />
       <Stack.Screen name="user-profile" />
+      <Stack.Screen name="post-detail" />
       <Stack.Screen name="index" />
     </Stack>
   );

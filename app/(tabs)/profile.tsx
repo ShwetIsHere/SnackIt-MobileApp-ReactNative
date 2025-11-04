@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -28,6 +28,36 @@ export default function ProfileScreen() {
   });
   const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>([]);
   const [activeTab, setActiveTab] = useState<'grid' | 'saved'>('grid');
+  const [followersCount, setFollowersCount] = useState(0);
+  const [followingCount, setFollowingCount] = useState(0);
+
+  const loadFollowCounts = useCallback(async () => {
+    if (!user?.id) return;
+
+    try {
+      // Get followers count (people who follow you)
+      const { data: followers } = await supabase
+        .from('follows')
+        .select('id')
+        .eq('following_id', user.id);
+
+      // Get following count (people you follow)
+      const { data: following } = await supabase
+        .from('follows')
+        .select('id')
+        .eq('follower_id', user.id);
+
+      setFollowersCount(followers?.length || 0);
+      setFollowingCount(following?.length || 0);
+      
+      console.log('📊 Follow counts loaded:', {
+        followers: followers?.length || 0,
+        following: following?.length || 0
+      });
+    } catch (error) {
+      console.error('❌ Error loading follow counts:', error);
+    }
+  }, [user?.id]);
 
   const loadProfile = useCallback(async () => {
     // Don't try to load profile if user is not logged in
@@ -67,6 +97,9 @@ export default function ProfileScreen() {
       // Load community posts for this user
       const { data: posts } = await fetchUserPosts(user.id);
       setCommunityPosts(posts || []);
+      
+      // Load follow counts
+      await loadFollowCounts();
     } catch (error) {
       console.error('❌ Error:', error);
     } finally {
@@ -81,6 +114,49 @@ export default function ProfileScreen() {
       loadProfile();
     }, [loadProfile])
   );
+
+  // Real-time subscription for follow changes
+  useEffect(() => {
+    if (!user?.id) return;
+
+    console.log('🔔 Setting up real-time follow subscription for user:', user.id);
+
+    // Subscribe to changes in follows table
+    const followsChannel = supabase
+      .channel('profile-follows-realtime')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'follows',
+          filter: `follower_id=eq.${user.id}`,
+        },
+        (payload) => {
+          console.log('🔄 Follow change detected (you following someone):', payload);
+          loadFollowCounts();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'follows',
+          filter: `following_id=eq.${user.id}`,
+        },
+        (payload) => {
+          console.log('🔄 Follow change detected (someone following you):', payload);
+          loadFollowCounts();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      console.log('🔕 Cleaning up follow subscription');
+      supabase.removeChannel(followsChannel);
+    };
+  }, [user?.id, loadFollowCounts]);
 
   const handleSignOut = async () => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
@@ -139,11 +215,11 @@ export default function ProfileScreen() {
                 <Text className="text-gray-400 text-xs">Posts</Text>
               </View>
               <View className="items-center">
-                <Text className="text-white font-bold text-base">0</Text>
+                <Text className="text-white font-bold text-base">{followersCount}</Text>
                 <Text className="text-gray-400 text-xs">Followers</Text>
               </View>
               <View className="items-center">
-                <Text className="text-white font-bold text-base">0</Text>
+                <Text className="text-white font-bold text-base">{followingCount}</Text>
                 <Text className="text-gray-400 text-xs">Following</Text>
               </View>
             </View>
@@ -186,19 +262,7 @@ export default function ProfileScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Story Highlights (optional) */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-4">
-            <View className="flex-row">
-              {['Recipes', 'Meals', 'Tips', 'Favorites'].map((highlight, index) => (
-                <View key={index} className="items-center mr-4">
-                  <View className="w-16 h-16 rounded-full bg-gray-800 items-center justify-center border-2 border-gray-700">
-                    <Ionicons name="restaurant" size={24} color="#6b7280" />
-                  </View>
-                  <Text className="text-white text-xs mt-1">{highlight}</Text>
-                </View>
-              ))}
-            </View>
-          </ScrollView>
+          {/* Story Highlights - Removed as per user request */}
         </View>
 
         {/* Tabs */}
@@ -237,7 +301,7 @@ export default function ProfileScreen() {
           ) : (
             <View className="flex-row flex-wrap">
               {communityPosts.map((post) => (
-                <View
+                <TouchableOpacity
                   key={post.id}
                   style={{
                     width: imageSize,
@@ -245,6 +309,13 @@ export default function ProfileScreen() {
                     margin: 1,
                   }}
                   className="relative bg-black"
+                  onPress={() => {
+                    // Navigate to post detail
+                    router.push({
+                      pathname: '/post-detail',
+                      params: { postId: post.id }
+                    });
+                  }}
                 >
                   {post.media_type === 'video' ? (
                     <>
@@ -264,7 +335,7 @@ export default function ProfileScreen() {
                       resizeMode="cover"
                     />
                   )}
-                </View>
+                </TouchableOpacity>
               ))}
             </View>
           )}

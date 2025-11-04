@@ -39,15 +39,106 @@ export default function UserProfileScreen() {
     console.log('👤 User profile screen loaded with userId:', userId, 'currentUserId:', user?.id);
     if (userId) {
       loadUserProfile();
+      setupRealtimeSubscriptions();
     } else {
       console.error('❌ No userId provided');
       setLoading(false);
     }
+
+    // Cleanup subscriptions on unmount
+    return () => {
+      supabase.channel('user-profile-follows').unsubscribe();
+      supabase.channel('user-profile-posts').unsubscribe();
+    };
   }, [userId, user?.id]);
+
+  const setupRealtimeSubscriptions = () => {
+    // Subscribe to follow changes
+    supabase
+      .channel('user-profile-follows')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'follows',
+          filter: `following_id=eq.${userId}`,
+        },
+        async () => {
+          console.log('🔄 Follow change detected, reloading counts...');
+          // Reload follower counts
+          const { data: followers } = await supabase
+            .from('follows')
+            .select('id')
+            .eq('following_id', userId as string);
+          
+          const { data: following } = await supabase
+            .from('follows')
+            .select('id')
+            .eq('follower_id', userId as string);
+
+          setFollowersCount(followers?.length || 0);
+          setFollowingCount(following?.length || 0);
+
+          // Update isFollowing status
+          const { data: profileData } = await fetchUserProfile(userId as string);
+          setIsFollowing(profileData?.isFollowing || false);
+        }
+      )
+      .subscribe();
+
+    // Subscribe to post changes (likes, comments)
+    supabase
+      .channel('user-profile-posts')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'community_posts',
+          filter: `user_id=eq.${userId}`,
+        },
+        async () => {
+          console.log('🔄 Post change detected, reloading posts...');
+          const { data: updatedPosts } = await fetchUserPosts(userId as string);
+          setPosts(updatedPosts || []);
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'post_likes',
+        },
+        async () => {
+          console.log('🔄 Like change detected, reloading posts...');
+          const { data: updatedPosts } = await fetchUserPosts(userId as string);
+          setPosts(updatedPosts || []);
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'post_comments',
+        },
+        async () => {
+          console.log('🔄 Comment change detected, reloading posts...');
+          const { data: updatedPosts } = await fetchUserPosts(userId as string);
+          setPosts(updatedPosts || []);
+        }
+      )
+      .subscribe();
+  };
 
   const loadUserProfile = async () => {
     try {
       setLoading(true);
+      console.log('📊 Loading profile - userId:', userId, 'type:', typeof userId);
+      console.log('📊 Current user ID:', user?.id, 'type:', typeof user?.id);
+      
       const { data: profileData } = await fetchUserProfile(userId as string);
       
       // Fetch posts first to get the user name from post data if profile is missing
@@ -80,7 +171,9 @@ export default function UserProfileScreen() {
       setProfile(finalProfile);
       setIsFollowing(finalProfile?.isFollowing || false);
       
-      console.log('✅ Profile loaded - userId:', userId, 'currentUserId:', user?.id, 'isOwnProfile:', user?.id === userId);
+      console.log('✅ Profile loaded - userId:', userId, 'currentUserId:', user?.id);
+      console.log('🔍 Comparison result:', String(user?.id) !== String(userId), 'isFollowing:', finalProfile?.isFollowing);
+      console.log('🔍 Should show Follow button:', String(user?.id) !== String(userId));
     } catch (error) {
       console.error('Error loading profile:', error);
     } finally {
@@ -89,16 +182,33 @@ export default function UserProfileScreen() {
   };
 
   const handleToggleFollow = async () => {
+    const previousFollowState = isFollowing;
+    const previousFollowerCount = followersCount;
+    
     try {
       setFollowLoading(true);
-      const { error } = await toggleFollowUser(userId as string, !isFollowing);
+      console.log('🎯 Starting follow toggle - current state:', isFollowing);
+      
+      // Optimistically update UI immediately
+      setIsFollowing(!isFollowing);
+      // Update THEIR follower count (the person you're following/unfollowing)
+      setFollowersCount(prevCount => !isFollowing ? prevCount + 1 : Math.max(0, prevCount - 1));
+      
+      const { error } = await toggleFollowUser(userId as string, !previousFollowState);
+      
       if (error) {
-        console.error('Follow error:', error);
+        console.error('❌ Follow error:', error);
+        // Revert optimistic update on error
+        setIsFollowing(previousFollowState);
+        setFollowersCount(previousFollowerCount);
+        Alert.alert('Error', 'Failed to update follow status. Please try again.');
         setFollowLoading(false);
         return;
       }
       
-      // Reload follow status and counts from database to ensure accuracy
+      console.log('✅ Follow toggle successful, verifying...');
+      
+      // Verify the state from database
       const { data: profileData } = await fetchUserProfile(userId as string);
       const { data: followers } = await supabase
         .from('follows')
@@ -110,14 +220,47 @@ export default function UserProfileScreen() {
         .select('id')
         .eq('follower_id', userId as string);
 
+      console.log('📊 Updated counts:', {
+        isFollowing: profileData?.isFollowing,
+        followers: followers?.length,
+        following: following?.length
+      });
+
+      // Update with actual database state
       setIsFollowing(profileData?.isFollowing || false);
       setFollowersCount(followers?.length || 0);
       setFollowingCount(following?.length || 0);
+      
+      console.log('✨ Button should now show:', profileData?.isFollowing ? 'Following' : 'Follow');
     } catch (error) {
-      console.error('Error toggling follow:', error);
+      console.error('❌ Error toggling follow:', error);
+      // Revert optimistic update on error
+      setIsFollowing(previousFollowState);
+      setFollowersCount(previousFollowerCount);
+      Alert.alert('Error', 'Something went wrong. Please try again.');
     } finally {
       setFollowLoading(false);
     }
+  };
+
+  // Log whenever isFollowing state changes
+  useEffect(() => {
+    console.log('🔄 isFollowing state changed to:', isFollowing);
+  }, [isFollowing]);
+
+  const handleUnfollow = () => {
+    Alert.alert(
+      'Unfollow',
+      `Are you sure you want to unfollow ${profile?.full_name || 'this user'}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Unfollow',
+          style: 'destructive',
+          onPress: handleToggleFollow,
+        },
+      ]
+    );
   };
 
   const handleLikePost = async (post: CommunityPost) => {
@@ -196,31 +339,45 @@ export default function UserProfileScreen() {
           {/* Follow/Share Buttons */}
           <View className="flex-row gap-2">
             {String(user?.id) !== String(userId) ? (
-              <TouchableOpacity
-                onPress={handleToggleFollow}
-                disabled={followLoading}
-                className={`flex-1 py-3 px-4 rounded-lg ${
-                  isFollowing
-                    ? 'bg-gray-700 border border-gray-600'
-                    : 'bg-gradient-to-r from-green-400 to-green-600'
-                }`}
-              >
-                <Text
-                  className={`text-center font-bold text-base ${
-                    isFollowing ? 'text-white' : 'text-black'
+              <>
+                <TouchableOpacity
+                  key={`follow-${isFollowing}-${followersCount}`}
+                  onPress={isFollowing ? handleUnfollow : handleToggleFollow}
+                  disabled={followLoading}
+                  className={`flex-1 py-3 px-4 rounded-lg ${
+                    isFollowing
+                      ? 'bg-gray-600 border border-gray-500'
+                      : 'bg-green-500'
                   }`}
+                  style={{
+                    opacity: followLoading ? 0.5 : 1
+                  }}
                 >
-                  {followLoading ? 'Loading...' : isFollowing ? 'Following' : 'Follow'}
-                </Text>
-              </TouchableOpacity>
+                  <Text
+                    className={`text-center font-bold text-base ${
+                      isFollowing ? 'text-gray-300' : 'text-white'
+                    }`}
+                  >
+                    {followLoading ? 'Loading...' : isFollowing ? 'Following' : 'Follow'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity className="py-3 px-4 rounded-lg bg-gray-800">
+                  <Ionicons name="share-social" size={20} color="#22c55e" />
+                </TouchableOpacity>
+              </>
             ) : (
-              <TouchableOpacity className="flex-1 py-3 px-4 rounded-lg bg-gradient-to-r from-green-400 to-green-600">
-                <Text className="text-center font-bold text-black text-base">Edit Profile</Text>
-              </TouchableOpacity>
+              <>
+                <TouchableOpacity 
+                  className="flex-1 py-3 px-4 rounded-lg bg-gray-800"
+                  onPress={() => router.push('/edit-profile')}
+                >
+                  <Text className="text-center font-bold text-white text-base">Edit Profile</Text>
+                </TouchableOpacity>
+                <TouchableOpacity className="py-3 px-4 rounded-lg bg-gray-800">
+                  <Ionicons name="share-social" size={20} color="#22c55e" />
+                </TouchableOpacity>
+              </>
             )}
-            <TouchableOpacity className="py-3 px-4 rounded-lg bg-gray-800">
-              <Ionicons name="share-social" size={20} color="#22c55e" />
-            </TouchableOpacity>
           </View>
         </View>
 
@@ -248,9 +405,16 @@ export default function UserProfileScreen() {
           ) : (
             <View className="flex-row flex-wrap">
               {posts.map((post) => (
-                <View
+                <TouchableOpacity
                   key={post.id}
                   className="w-1/3 aspect-square bg-gray-900 border border-gray-800 relative"
+                  onPress={() => {
+                    // Navigate to post detail
+                    router.push({
+                      pathname: '/post-detail',
+                      params: { postId: post.id }
+                    });
+                  }}
                 >
                   {post.image_url && (
                     <>
@@ -266,7 +430,7 @@ export default function UserProfileScreen() {
                       )}
                     </>
                   )}
-                </View>
+                </TouchableOpacity>
               ))}
             </View>
           )}

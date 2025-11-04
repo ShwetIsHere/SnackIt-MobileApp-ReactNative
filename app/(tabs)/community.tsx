@@ -37,6 +37,8 @@ export default function CommunityScreen() {
   const { user } = useAuth();
   const router = useRouter();
   const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [filteredPosts, setFilteredPosts] = useState<CommunityPost[]>([]);
+  const [activeTab, setActiveTab] = useState<'general' | 'following'>('general');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showCreatePost, setShowCreatePost] = useState(false);
@@ -222,6 +224,29 @@ export default function CommunityScreen() {
     };
   }, []);
 
+  // Filter posts based on active tab
+  useEffect(() => {
+    const filterPosts = async () => {
+      if (activeTab === 'general') {
+        setFilteredPosts(posts);
+      } else {
+        // Get list of users current user is following
+        const { data: followingData } = await supabase
+          .from('follows')
+          .select('following_id')
+          .eq('follower_id', user?.id);
+
+        const followingIds = followingData?.map(f => f.following_id) || [];
+        
+        // Filter posts to only show from followed users
+        const followingPosts = posts.filter(post => followingIds.includes(post.user_id));
+        setFilteredPosts(followingPosts);
+      }
+    };
+
+    filterPosts();
+  }, [posts, activeTab, user?.id]);
+
   const loadPosts = async () => {
     try {
       setLoading(true);
@@ -331,6 +356,26 @@ export default function CommunityScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* Tabs: General / Following */}
+      <View className="flex-row border-b border-gray-800">
+        <TouchableOpacity
+          className={`flex-1 py-3 items-center ${activeTab === 'general' ? 'border-b-2 border-green-500' : ''}`}
+          onPress={() => setActiveTab('general')}
+        >
+          <Text className={`font-semibold ${activeTab === 'general' ? 'text-white' : 'text-gray-400'}`}>
+            General
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          className={`flex-1 py-3 items-center ${activeTab === 'following' ? 'border-b-2 border-green-500' : ''}`}
+          onPress={() => setActiveTab('following')}
+        >
+          <Text className={`font-semibold ${activeTab === 'following' ? 'text-white' : 'text-gray-400'}`}>
+            Following
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       {/* Posts Feed */}
       <ScrollView
         refreshControl={
@@ -341,13 +386,15 @@ export default function CommunityScreen() {
           />
         }
       >
-        {posts.length === 0 ? (
+        {filteredPosts.length === 0 ? (
           <View className="flex-1 justify-center items-center py-20">
             <Ionicons name="images-outline" size={48} color="#666" />
-            <Text className="text-gray-400 mt-4">No posts yet</Text>
+            <Text className="text-gray-400 mt-4">
+              {activeTab === 'following' ? 'No posts from people you follow' : 'No posts yet'}
+            </Text>
           </View>
         ) : (
-          posts.map((post: CommunityPost) => (
+          filteredPosts.map((post: CommunityPost) => (
             <View key={post.id} className="mb-4 border-b border-gray-800">
               {/* Post Header */}
               <View className="flex-row items-center justify-between px-3 py-3">

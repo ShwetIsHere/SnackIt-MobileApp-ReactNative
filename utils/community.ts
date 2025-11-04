@@ -30,7 +30,7 @@ export const subscribeToPostsRealtime = (
   onError: (error: Error) => void
 ) => {
   const subscription = supabase
-    .channel('community_posts')
+    .channel('community_posts_realtime')
     .on(
       'postgres_changes',
       {
@@ -41,6 +41,60 @@ export const subscribeToPostsRealtime = (
       async (_payload: any) => {
         // Fetch fresh data whenever there's a change
         try {
+          const { data } = await fetchCommunityPosts();
+          if (data) callback(data);
+        } catch (error) {
+          onError(error as Error);
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'post_likes',
+      },
+      async (_payload: any) => {
+        // Refresh posts when likes change
+        try {
+          console.log('❤️ Like change detected, refreshing posts...');
+          const { data } = await fetchCommunityPosts();
+          if (data) callback(data);
+        } catch (error) {
+          onError(error as Error);
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'post_comments',
+      },
+      async (_payload: any) => {
+        // Refresh posts when comments change
+        try {
+          console.log('💬 Comment change detected, refreshing posts...');
+          const { data } = await fetchCommunityPosts();
+          if (data) callback(data);
+        } catch (error) {
+          onError(error as Error);
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'follows',
+      },
+      async (_payload: any) => {
+        // Refresh posts when follow relationships change
+        try {
+          console.log('👥 Follow change detected, refreshing posts...');
           const { data } = await fetchCommunityPosts();
           if (data) callback(data);
         } catch (error) {
@@ -164,14 +218,40 @@ export const createPost = async (
 
     if (!user) throw new Error('User not authenticated');
 
-    // Get user profile info
-    const { data: profile } = await supabase
+    // Get user profile info - create if doesn't exist
+    let { data: profile, error: profileError } = await supabase
       .from('profiles')
       .select('full_name, avatar_url')
       .eq('id', user.id)
       .single();
 
-    if (!profile) throw new Error('User profile not found');
+    // If profile doesn't exist, create one with default values
+    if (!profile || profileError) {
+      console.log('⚠️ Profile not found, creating default profile...');
+      const { data: newProfile, error: createError } = await supabase
+        .from('profiles')
+        .insert([{
+          id: user.id,
+          email: user.email,
+          full_name: user.email?.split('@')[0] || 'User',
+          username: user.email?.split('@')[0] || 'user',
+          updated_at: new Date().toISOString(),
+        }])
+        .select('full_name, avatar_url')
+        .single();
+
+      if (createError) {
+        console.error('❌ Error creating profile:', createError);
+        // Use fallback values if creation fails
+        profile = {
+          full_name: user.email?.split('@')[0] || 'User',
+          avatar_url: null
+        };
+      } else {
+        profile = newProfile;
+        console.log('✅ Default profile created successfully');
+      }
+    }
 
     const { data, error } = await supabase
       .from('community_posts')
@@ -410,7 +490,14 @@ export const fetchUserProfile = async (userId: string) => {
         .select('id')
         .eq('follower_id', currentUserId)
         .eq('following_id', userId);
+      
       isFollowing = (followData && followData.length > 0) || false;
+      console.log('👥 Follow status check:', {
+        currentUserId,
+        targetUserId: userId,
+        followRecords: followData?.length,
+        isFollowing
+      });
     }
 
     return { data: { ...userProfile, isFollowing }, error: null };
@@ -468,6 +555,8 @@ export const toggleFollowUser = async (userId: string, follow: boolean) => {
     const { data: authData } = await supabase.auth.getUser();
     const currentUserId = authData?.user?.id;
 
+    console.log('🔄 Toggle follow:', { currentUserId, userId, follow });
+
     if (!currentUserId) throw new Error('User not authenticated');
     if (currentUserId === userId) throw new Error('Cannot follow yourself');
 
@@ -478,17 +567,27 @@ export const toggleFollowUser = async (userId: string, follow: boolean) => {
         .select('id')
         .eq('follower_id', currentUserId)
         .eq('following_id', userId)
-        .single();
+        .maybeSingle();
+
+      console.log('📊 Existing follow check:', existingFollow);
 
       // Only insert if not already following
       if (!existingFollow) {
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from('follows')
           .insert([{
             follower_id: currentUserId,
             following_id: userId,
-          }]);
-        if (error) throw error;
+          }])
+          .select();
+        
+        if (error) {
+          console.error('❌ Insert follow error:', error);
+          throw error;
+        }
+        console.log('✅ Follow inserted:', data);
+      } else {
+        console.log('⚠️ Already following');
       }
     } else {
       const { error } = await supabase
@@ -496,12 +595,17 @@ export const toggleFollowUser = async (userId: string, follow: boolean) => {
         .delete()
         .eq('follower_id', currentUserId)
         .eq('following_id', userId);
-      if (error) throw error;
+      
+      if (error) {
+        console.error('❌ Delete follow error:', error);
+        throw error;
+      }
+      console.log('✅ Unfollow successful');
     }
 
     return { error: null };
   } catch (error) {
-    console.error('Error toggling follow:', error);
+    console.error('❌ Error toggling follow:', error);
     return { error };
   }
 };

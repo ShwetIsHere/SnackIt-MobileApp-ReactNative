@@ -13,7 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 
-const OPENROUTER_API_KEY = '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';
+const GEMINI_API_KEY = 'AIzaSyDnFmWK__Nh2xiVMv3i4yYR0hMys7Z6Rp4';
 
 interface Ingredient {
   name: string;
@@ -146,31 +146,28 @@ REQUIREMENTS:
 
 Return ONLY the JSON array, no other text.`;
 
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${GEMINI_API_KEY}`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
           'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://snackit.app',
-          'X-Title': 'SnackIt Recipe App',
         },
         body: JSON.stringify({
-          model: 'google/gemini-2.0-flash-exp:free',
-          messages: [
-            {
-              role: 'user',
-              content: prompt,
-            },
-          ],
-          temperature: 0.7,
-          max_tokens: 3500, // Increased to allow for detailed home-page-quality instructions
+          contents: [{
+            parts: [{
+              text: prompt
+            }]
+          }],
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 3500,
+          }
         }),
       });
 
       const data = await response.json();
 
       if (data.error) {
-        console.error('🚨 OpenRouter API Error:', JSON.stringify(data.error, null, 2));
+        console.error('🚨 Gemini API Error:', JSON.stringify(data.error, null, 2));
         throw new Error(data.error.message || JSON.stringify(data.error));
       }
 
@@ -180,7 +177,7 @@ Return ONLY the JSON array, no other text.`;
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      const content = data.choices[0]?.message?.content;
+      const content = data.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!content) {
         throw new Error('No response from API');
       }
