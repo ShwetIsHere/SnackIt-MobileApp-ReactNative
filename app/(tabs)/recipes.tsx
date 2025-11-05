@@ -94,7 +94,7 @@ export default function RecipesScreen() {
       // Detailed but friendly prompt for comprehensive recipes matching home page quality
       const prompt = `You are a professional chef creating detailed recipes. Using these ingredients: ${ingredientList}
 
-Create 10 delicious and diverse recipes. Return ONLY a JSON array (no markdown, no extra text):
+Create 3 delicious recipes. Return ONLY a JSON array (no markdown, no extra text):
 
 EXAMPLE FORMAT TO FOLLOW:
 [
@@ -161,7 +161,7 @@ Return ONLY the JSON array, no other text.`;
           }],
           generationConfig: {
             temperature: 0.7,
-            maxOutputTokens: 8000,
+            maxOutputTokens: 3500,
           }
         }),
       });
