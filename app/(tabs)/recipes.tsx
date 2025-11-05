@@ -86,13 +86,15 @@ export default function RecipesScreen() {
     }
 
     setLoading(true);
+    setRecipes([]); // Clear existing recipes
+    
     try {
       const ingredientList = ingredients.map(ing => `${ing.quantity} ${ing.unit} ${ing.name}`).join(', ');
 
       // Detailed but friendly prompt for comprehensive recipes matching home page quality
       const prompt = `You are a professional chef creating detailed recipes. Using these ingredients: ${ingredientList}
 
-Create 3 delicious recipes. Return ONLY a JSON array (no markdown, no extra text):
+Create 10 delicious and diverse recipes. Return ONLY a JSON array (no markdown, no extra text):
 
 EXAMPLE FORMAT TO FOLLOW:
 [
@@ -159,7 +161,7 @@ Return ONLY the JSON array, no other text.`;
           }],
           generationConfig: {
             temperature: 0.7,
-            maxOutputTokens: 3500,
+            maxOutputTokens: 8000,
           }
         }),
       });
@@ -381,7 +383,7 @@ Return ONLY the JSON array, no other text.`;
         return fallbackImages[fallbackIndex];
       };
 
-      // Add IDs to recipes
+      // Add IDs to recipes and show them progressively
       const recipesWithIds = parsedRecipes.map((recipe: any, index: number) => ({
         ...recipe,
         id: `recipe-${index}`,
@@ -389,9 +391,21 @@ Return ONLY the JSON array, no other text.`;
         instructions: recipe.instructions || [],
         imageUrl: getValidImageUrl(recipe.imageUrl, index),
       }));
-      setRecipes(recipesWithIds);
+      
+      // Show recipes one by one with a small delay for progressive loading effect
+      console.log(`📊 Displaying ${recipesWithIds.length} recipes progressively...`);
+      
+      for (let i = 0; i < recipesWithIds.length; i++) {
+        setRecipes(prev => [...prev, recipesWithIds[i]]);
+        console.log(`✅ Recipe ${i + 1}/${recipesWithIds.length} displayed: ${recipesWithIds[i].name}`);
+        
+        // Small delay to create progressive loading effect
+        if (i < recipesWithIds.length - 1) {
+          await new Promise(resolve => setTimeout(resolve, 300));
+        }
+      }
 
-      // Success! Recipes are now displayed (either from AI or fallbacks)
+      console.log('🎉 All recipes displayed successfully!');
 
     } catch (error: any) {
       console.error('❌ Recipe search error:', error);
