@@ -530,13 +530,6 @@ Return ONLY the JSON array, no other text.`;
                 className="bg-gray-900 rounded-xl mb-4 overflow-hidden border border-gray-800"
                 onPress={() => openRecipeDetail(recipe)}
               >
-                {/* Recipe Image */}
-                <Image
-                  source={{ uri: recipe.imageUrl }}
-                  className="w-full h-48 bg-gray-800"
-                  resizeMode="cover"
-                />
-
                 <View className="p-4">
                   <Text className="text-xl font-bold text-white mb-2">
                     {recipe.name}

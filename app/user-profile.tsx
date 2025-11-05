@@ -64,25 +64,31 @@ export default function UserProfileScreen() {
           table: 'follows',
           filter: `following_id=eq.${userId}`,
         },
-        async () => {
-          console.log('🔄 Follow change detected, reloading counts...');
-          // Reload follower counts
-          const { data: followers } = await supabase
-            .from('follows')
-            .select('id')
-            .eq('following_id', userId as string);
+        async (payload) => {
+          console.log('🔄 Follow change detected, reloading counts...', payload);
           
-          const { data: following } = await supabase
-            .from('follows')
-            .select('id')
-            .eq('follower_id', userId as string);
+          // Small delay to ensure database transaction is complete
+          setTimeout(async () => {
+            // Reload follower counts
+            const { data: followers } = await supabase
+              .from('follows')
+              .select('id')
+              .eq('following_id', userId as string);
+            
+            const { data: following } = await supabase
+              .from('follows')
+              .select('id')
+              .eq('follower_id', userId as string);
 
-          setFollowersCount(followers?.length || 0);
-          setFollowingCount(following?.length || 0);
+            setFollowersCount(followers?.length || 0);
+            setFollowingCount(following?.length || 0);
 
-          // Update isFollowing status
-          const { data: profileData } = await fetchUserProfile(userId as string);
-          setIsFollowing(profileData?.isFollowing || false);
+            // Update isFollowing status
+            const { data: profileData } = await fetchUserProfile(userId as string);
+            const newFollowingState = profileData?.isFollowing || false;
+            console.log('🔄 Real-time update: Setting isFollowing to', newFollowingState);
+            setIsFollowing(newFollowingState);
+          }, 500);
         }
       )
       .subscribe();
@@ -140,6 +146,8 @@ export default function UserProfileScreen() {
       console.log('📊 Current user ID:', user?.id, 'type:', typeof user?.id);
       
       const { data: profileData } = await fetchUserProfile(userId as string);
+      console.log('🔍 Profile data received:', profileData);
+      console.log('🔍 isFollowing from API:', profileData?.isFollowing);
       
       // Fetch posts first to get the user name from post data if profile is missing
       const { data: postsData } = await fetchUserPosts(userId as string);
@@ -159,6 +167,26 @@ export default function UserProfileScreen() {
       setFollowersCount(followers?.length || 0);
       setFollowingCount(following?.length || 0);
 
+      console.log('📊 Follower counts:', {
+        followers: followers?.length || 0,
+        following: following?.length || 0
+      });
+
+      // Double check if current user follows this user
+      const { data: followCheck } = await supabase
+        .from('follows')
+        .select('id')
+        .eq('follower_id', user?.id)
+        .eq('following_id', userId as string);
+      
+      const actuallyFollowing = followCheck && followCheck.length > 0;
+      console.log('🔍 Direct follow check:', {
+        currentUserId: user?.id,
+        targetUserId: userId,
+        followRecords: followCheck?.length || 0,
+        actuallyFollowing
+      });
+
       // If we have posts, get the name from the first post
       let finalProfile = profileData;
       if (postsData && postsData.length > 0 && (!profileData?.full_name || profileData?.full_name === 'User')) {
@@ -169,10 +197,12 @@ export default function UserProfileScreen() {
       }
       
       setProfile(finalProfile);
-      setIsFollowing(finalProfile?.isFollowing || false);
+      
+      // Use the direct database check result
+      setIsFollowing(actuallyFollowing || false);
       
       console.log('✅ Profile loaded - userId:', userId, 'currentUserId:', user?.id);
-      console.log('🔍 Comparison result:', String(user?.id) !== String(userId), 'isFollowing:', finalProfile?.isFollowing);
+      console.log('🔍 Final isFollowing state:', actuallyFollowing);
       console.log('🔍 Should show Follow button:', String(user?.id) !== String(userId));
     } catch (error) {
       console.error('Error loading profile:', error);
@@ -182,19 +212,30 @@ export default function UserProfileScreen() {
   };
 
   const handleToggleFollow = async () => {
+    if (followLoading) {
+      console.log('⏳ Follow action already in progress, ignoring...');
+      return;
+    }
+
     const previousFollowState = isFollowing;
     const previousFollowerCount = followersCount;
     
     try {
       setFollowLoading(true);
       console.log('🎯 Starting follow toggle - current state:', isFollowing);
+      console.log('📊 Before update - Followers:', followersCount, 'Following:', followingCount);
       
       // Optimistically update UI immediately
-      setIsFollowing(!isFollowing);
-      // Update THEIR follower count (the person you're following/unfollowing)
-      setFollowersCount(prevCount => !isFollowing ? prevCount + 1 : Math.max(0, prevCount - 1));
+      const newFollowState = !isFollowing;
+      setIsFollowing(newFollowState);
       
-      const { error } = await toggleFollowUser(userId as string, !previousFollowState);
+      // Update THEIR follower count (the person you're following/unfollowing)
+      const newFollowerCount = newFollowState ? followersCount + 1 : Math.max(0, followersCount - 1);
+      setFollowersCount(newFollowerCount);
+      
+      console.log('✨ Optimistic update applied - isFollowing:', newFollowState, 'Followers:', newFollowerCount);
+      
+      const { error } = await toggleFollowUser(userId as string, newFollowState);
       
       if (error) {
         console.error('❌ Follow error:', error);
@@ -206,7 +247,10 @@ export default function UserProfileScreen() {
         return;
       }
       
-      console.log('✅ Follow toggle successful, verifying...');
+      console.log('✅ Follow toggle successful in database');
+      
+      // Wait a bit for database to fully commit
+      await new Promise(resolve => setTimeout(resolve, 300));
       
       // Verify the state from database
       const { data: profileData } = await fetchUserProfile(userId as string);
@@ -220,18 +264,19 @@ export default function UserProfileScreen() {
         .select('id')
         .eq('follower_id', userId as string);
 
-      console.log('📊 Updated counts:', {
+      console.log('📊 Database verification:', {
         isFollowing: profileData?.isFollowing,
         followers: followers?.length,
         following: following?.length
       });
 
       // Update with actual database state
-      setIsFollowing(profileData?.isFollowing || false);
+      const finalFollowState = profileData?.isFollowing || false;
+      setIsFollowing(finalFollowState);
       setFollowersCount(followers?.length || 0);
       setFollowingCount(following?.length || 0);
       
-      console.log('✨ Button should now show:', profileData?.isFollowing ? 'Following' : 'Follow');
+      console.log('✨ Final state - Button shows:', finalFollowState ? 'Following' : 'Follow');
     } catch (error) {
       console.error('❌ Error toggling follow:', error);
       // Revert optimistic update on error
@@ -340,27 +385,35 @@ export default function UserProfileScreen() {
           <View className="flex-row gap-2">
             {String(user?.id) !== String(userId) ? (
               <>
-                <TouchableOpacity
-                  key={`follow-${isFollowing}-${followersCount}`}
-                  onPress={isFollowing ? handleUnfollow : handleToggleFollow}
-                  disabled={followLoading}
-                  className={`flex-1 py-3 px-4 rounded-lg ${
-                    isFollowing
-                      ? 'bg-gray-600 border border-gray-500'
-                      : 'bg-green-500'
-                  }`}
-                  style={{
-                    opacity: followLoading ? 0.5 : 1
-                  }}
-                >
-                  <Text
-                    className={`text-center font-bold text-base ${
-                      isFollowing ? 'text-gray-300' : 'text-white'
-                    }`}
+                {!isFollowing ? (
+                  <TouchableOpacity
+                    onPress={handleToggleFollow}
+                    disabled={followLoading}
+                    className="flex-1 py-3 px-4 rounded-lg bg-green-500"
                   >
-                    {followLoading ? 'Loading...' : isFollowing ? 'Following' : 'Follow'}
-                  </Text>
-                </TouchableOpacity>
+                    <Text className="text-center font-bold text-base text-white">
+                      {followLoading ? 'Loading...' : 'Follow'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <>
+                    <TouchableOpacity
+                      className="flex-1 py-3 px-4 rounded-lg bg-gray-800 border-2 border-gray-600"
+                      disabled
+                    >
+                      <Text className="text-center font-bold text-base text-gray-300">
+                        Following
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={handleUnfollow}
+                      disabled={followLoading}
+                      className="py-3 px-4 rounded-lg bg-red-500"
+                    >
+                      <Ionicons name="person-remove" size={20} color="white" />
+                    </TouchableOpacity>
+                  </>
+                )}
                 <TouchableOpacity className="py-3 px-4 rounded-lg bg-gray-800">
                   <Ionicons name="share-social" size={20} color="#22c55e" />
                 </TouchableOpacity>
