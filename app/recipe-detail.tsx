@@ -70,13 +70,6 @@ export default function RecipeDetailScreen() {
       </View>
 
       <ScrollView className="flex-1">
-        {/* Recipe Image */}
-        <Image
-          source={{ uri: recipe.imageUrl || 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&q=80' }}
-          className="w-full h-64 bg-gray-800"
-          resizeMode="cover"
-        />
-
         {/* Recipe Info */}
         <View className="p-6">
           <Text className="text-3xl font-bold text-white mb-3">

@@ -168,20 +168,17 @@ Return ONLY the JSON array, no other text.`;
 
       const data = await response.json();
 
-      if (data.error) {
-        console.error('🚨 Gemini API Error:', JSON.stringify(data.error, null, 2));
-        throw new Error(data.error.message || JSON.stringify(data.error));
-      }
-
-      if (!response.ok) {
-        console.error('🚨 HTTP Error:', response.status, response.statusText);
-        console.error('🚨 Response:', JSON.stringify(data, null, 2));
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      // Check for API errors (500, 503, etc.) and use fallback immediately
+      if (data.error || !response.ok) {
+        console.log('⚠️ Gemini API Error - Using fallback recipes');
+        console.log('📝 Error details:', data.error?.message || `HTTP ${response.status}`);
+        throw new Error('API_ERROR');
       }
 
       const content = data.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!content) {
-        throw new Error('No response from API');
+        console.log('⚠️ No content from API - Using fallback recipes');
+        throw new Error('NO_CONTENT');
       }
 
       console.log('📝 AI Recipe Response (first 100 chars):', content.substring(0, 100));
@@ -408,13 +405,10 @@ Return ONLY the JSON array, no other text.`;
       console.log('🎉 All recipes displayed successfully!');
 
     } catch (error: any) {
-      console.error('❌ Recipe search error:', error);
-
-      // If error happened but we managed to create fallback recipes, they're already in parsedRecipes
-      // Try one more time to set fallback recipes if we have ingredients
+      console.log('⚠️ Recipe API failed - Using fallback recipes');
+      
+      // Always use fallback recipes when there's any error
       if (ingredients.length > 0) {
-        console.log('⚠️ Error occurred, creating emergency fallback recipes');
-
         const userIngredients = ingredients.map(ing => `${ing.quantity} ${ing.unit} ${ing.name}`);
         const emergencyRecipes = [
           {
@@ -437,15 +431,22 @@ Return ONLY the JSON array, no other text.`;
           }
         ];
 
-        setRecipes(emergencyRecipes);
-        console.log('✅ Emergency fallback recipes set successfully');
-        return; // Don't show error alert since we have recipes
+        // Show fallback recipes progressively
+        for (let i = 0; i < emergencyRecipes.length; i++) {
+          setRecipes(prev => [...prev, emergencyRecipes[i]]);
+          if (i < emergencyRecipes.length - 1) {
+            await new Promise(resolve => setTimeout(resolve, 300));
+          }
+        }
+        
+        console.log('✅ Fallback recipes displayed successfully');
+        return;
       }
 
-      // Only show error if we truly have no recipes to display
+      // Only show error if we have no ingredients
       Alert.alert(
-        'Recipe Search',
-        'Unable to load recipes. Please try again.',
+        'No Ingredients',
+        'Please add ingredients to get recipe suggestions.',
         [{ text: 'OK' }]
       );
     } finally {
